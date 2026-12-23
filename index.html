@@ -47,7 +47,7 @@ textarea{min-height:84px;resize:vertical}
     <label for="from-in">Tu nombre (opcional)</label>
     <input id="from-in" maxlength="32" placeholder="Anónimo">
     <label for="msg-in">¿Qué quieres decir?</label>
-    <textarea id="msg-in" maxlength="500" required placeholder="Se guarda sellada hasta Navidad..."></textarea>
+    <textarea id="msg-in" maxlength="500" required placeholder="Se guarda sellada en la nube hasta Navidad..."></textarea>
     <label>Color del regalo o nota</label>
     <div id="box-colors" class="row"></div>
     <label>Color del moño o sello</label>
@@ -75,8 +75,9 @@ textarea{min-height:84px;resize:vertical}
 </div>
 
 <script>
+const SUPABASE_URL='https://eswmlcqefljcawanwwxx.supabase.co/rest/v1/';
+const SUPABASE_KEY='sb_publishable_1oBihUDgDwL0xVMrcHfGQQ_sPdcizgj';
 const TARGET=Date.UTC(2026,11,25,5,0,0);
-const KEY='navidad_cartas_arbol_v1';
 const BOX_COLS=['#dc2626','#16a34a','#2563eb','#9333ea','#d97706','#ec4899'];
 const RIB_COLS=['#facc15','#f8fafc','#ef4444','#22c55e','#38bdf8'];
 const BULBS=['#ef4444','#22c55e','#facc15','#38bdf8','#f472b6'];
@@ -89,19 +90,52 @@ const formModal=document.getElementById('form-modal'),readModal=document.getElem
 const fromIn=document.getElementById('from-in'),msgIn=document.getElementById('msg-in');
 const readTitle=document.getElementById('read-title'),letterBody=document.getElementById('letter-body');
 
-let w=0,h=0,selBox=BOX_COLS[0],selRib=RIB_COLS[0],selStyle='box',pending=null,toastT=null;
-let items=[];
-try{items=JSON.parse(localStorage.getItem(KEY)||'[]');if(!Array.isArray(items))items=[]}catch{items=[]}
-const save=()=>localStorage.setItem(KEY,JSON.stringify(items));
+let w=0,h=0,selBox=BOX_COLS[0],selRib=RIB_COLS[0],selStyle='box',pending=null,toastT=null,items=[];
 const unlocked=()=>Date.now()>=TARGET;
+const headers=()=>({'Content-Type':'application/json',apikey:SUPABASE_KEY,Authorization:`Bearer ${SUPABASE_KEY}`});
 
 const resize=()=>{w=canvas.width=innerWidth;h=canvas.height=innerHeight};
 addEventListener('resize',resize);resize();
 
 function toast(msg){
   toastEl.textContent=msg;toastEl.hidden=false;
-  clearTimeout(toastT);toastT=setTimeout(()=>{toastEl.hidden=true},2600);
+  clearTimeout(toastT);toastT=setTimeout(()=>{toastEl.hidden=true},2800);
 }
+async function loadItems(){
+  try{
+    const r=await fetch(`${SUPABASE_URL}/rest/v1/rpc/ver_adornos`,{method:'POST',headers:headers(),body:'{}'});
+    if(!r.ok)throw 0;
+    const data=await r.json();
+    if(Array.isArray(data))items=data;
+  }catch{}
+}
+async function saveCloud(entry){
+  const r=await fetch(`${SUPABASE_URL}/rest/v1/cartas_navidad`,{
+    method:'POST',
+    headers:{...headers(),Prefer:'return=minimal'},
+    body:JSON.stringify({
+      remitente:entry.from,
+      mensaje:entry.text,
+      box:entry.box,
+      rib:entry.rib,
+      style:entry.style,
+      zone:entry.zone,
+      nx:entry.nx,
+      ny:entry.ny
+    })
+  });
+  if(!r.ok)throw 0;
+}
+async function openCloud(id){
+  const r=await fetch(`${SUPABASE_URL}/rest/v1/rpc/abrir_carta`,{
+    method:'POST',
+    headers:headers(),
+    body:JSON.stringify({carta_id:id})
+  });
+  if(!r.ok)throw 0;
+  return await r.json();
+}
+
 function fillSwatches(id,list,get,set){
   const host=document.getElementById(id);
   list.forEach(c=>{
@@ -158,7 +192,7 @@ function itemPos(it){
   return{x:cx+it.nx*halfW*1.25,y:baseY+it.ny*Math.max(48,h-baseY-78)};
 }
 
-canvas.addEventListener('click',ev=>{
+canvas.addEventListener('click',async ev=>{
   const x=ev.clientX,y=ev.clientY;
   const {cx,topY,baseY,halfW}=treeMetrics();
   if(pending){
@@ -166,20 +200,31 @@ canvas.addEventListener('click',ev=>{
     if(pending.zone==='under'&&!insideUnder(x,y)){toast('Toca en la zona debajo del árbol');return}
     const nx=pending.zone==='tree'?(x-cx)/halfW:(x-cx)/(halfW*1.25);
     const ny=pending.zone==='tree'?(y-topY)/(baseY-topY):(y-baseY)/Math.max(48,h-baseY-78);
-    items.push({...pending,nx,ny});
-    save();
-    pending=null;msgIn.value='';fromIn.value='';
-    hintEl.hidden=true;canvas.classList.remove('placing');
-    toast('Guardada y sellada hasta Navidad');
+    const entry={...pending,nx,ny};
+    pending=null;hintEl.hidden=true;canvas.classList.remove('placing');
+    try{
+      await saveCloud(entry);
+      msgIn.value='';fromIn.value='';
+      await loadItems();
+      toast('Guardada en la nube y sellada hasta Navidad');
+    }catch{
+      toast('Revisa SUPABASE_URL y SUPABASE_KEY');
+    }
     return;
   }
   for(let i=items.length-1;i>=0;i--){
     const p=itemPos(items[i]);
     if(Math.hypot(x-p.x,y-p.y)<=24){
       if(!unlocked()){toast('Sellada hasta el 25 de diciembre');return}
-      readTitle.textContent='De: '+items[i].from;
-      letterBody.textContent=items[i].text;
-      readModal.hidden=false;
+      try{
+        const rows=await openCloud(items[i].id);
+        if(!rows.length){toast('El servidor aún la mantiene sellada');return}
+        readTitle.textContent='De: '+rows[0].remitente;
+        letterBody.textContent=rows[0].mensaje;
+        readModal.hidden=false;
+      }catch{
+        toast('No se pudo abrir la carta');
+      }
       return;
     }
   }
@@ -229,6 +274,7 @@ function updateTimer(){
   timerEl.textContent=`Navidad en ${d}d ${hh}:${mm}:${ss}`;
 }
 setInterval(updateTimer,1000);updateTimer();
+loadItems();setInterval(loadItems,12000);
 
 let last=performance.now();
 function draw(now){
@@ -256,8 +302,8 @@ function draw(now){
 
   for(let i=0;i<26;i++){
     const row=(i+1)/27,bx=cx+Math.sin(i*2.4)*halfW*(.12+.76*row),by=topY+(baseY-topY)*(.08+.86*row);
-    const col=BULBS[(i+Math.floor(ts*2.4))%BULBS.length];
-    ctx.fillStyle=col;ctx.beginPath();ctx.arc(bx,by,4.2,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle=BULBS[(i+Math.floor(ts*2.4))%BULBS.length];
+    ctx.beginPath();ctx.arc(bx,by,4.2,0,Math.PI*2);ctx.fill();
   }
 
   ctx.save();ctx.translate(cx,topY-4);ctx.fillStyle='#fde047';
